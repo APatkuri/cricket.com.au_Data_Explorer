@@ -326,6 +326,23 @@ def select_matches(year_df, game_type_id, is_womens, saved_ids, live_ids, no_dat
     ids = list(in_format.loc[in_progress | unsaved, 'id']) + list(finished_live['id'])
     return list(dict.fromkeys(int(i) for i in ids))
 
+def build_lookups(year_df):
+    """Return the id-to-name dicts main_func needs: players, teams, competitions and match names."""
+    try:
+        players_df = pd.read_csv('./players.csv', low_memory=False)
+        player_dict = dict(zip(players_df['id'], players_df['displayName']))
+    except Exception as e:
+        print(f"Error loading player data: {e}")
+        player_dict = {}
+
+    temp_year_df = year_df.dropna(subset=['homeTeam_id', 'awayTeam_id'])
+    team_dict = {**dict(zip(temp_year_df['homeTeam_id'], temp_year_df['homeTeam_name'])),
+                 **dict(zip(temp_year_df['awayTeam_id'], temp_year_df['awayTeam_name']))}
+
+    comp_dict = dict(zip(year_df['id'], year_df['competition_name'])) if 'competition_name' in year_df.columns else {}
+    match_comp_dict = dict(zip(year_df['id'], year_df['name'])) if 'name' in year_df.columns else {}
+    return player_dict, team_dict, comp_dict, match_comp_dict
+
 def main(format_type=None):
     """Update the fixture list and players, then download new ball-by-ball data.
 
@@ -348,22 +365,7 @@ def main(format_type=None):
             print("Error: Could not load schedule data")
             return
 
-    # Load player data
-    try:
-        players_df = pd.read_csv('./players.csv', low_memory=False)
-        player_dict = dict(zip(players_df['id'], players_df['displayName']))
-    except Exception as e:
-        print(f"Error loading player data: {e}")
-        player_dict = {}
-    
-    # Setup team dictionaries
-    temp_year_df = year_df.dropna(subset=['homeTeam_id', 'awayTeam_id'])
-    team_dict = {**dict(zip(temp_year_df['homeTeam_id'], temp_year_df['homeTeam_name'])),
-                 **dict(zip(temp_year_df['awayTeam_id'], temp_year_df['awayTeam_name']))}
-    
-    # Setup competition dictionaries
-    comp_dict = dict(zip(year_df['id'], year_df['competition_name'])) if 'competition_name' in year_df.columns else {}
-    match_comp_dict = dict(zip(year_df['id'], year_df['name'])) if 'name' in year_df.columns else {}
+    player_dict, team_dict, comp_dict, match_comp_dict = build_lookups(year_df)
 
     base_dir = "./processed_matches"
     os.makedirs(base_dir, exist_ok=True)
