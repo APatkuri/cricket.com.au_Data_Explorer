@@ -19607,7 +19607,7 @@ id,firstName,lastName,middleName,displayName,nationality,gender,teams,isActive
 22372,,,,Player 65303,,,[],True
 22373,,,,Player 69054,,,[],True
 22374,,,,Player 90978,,,[],True
-22375,Nilakshika,Silva,,Nilakshika Silva,Sri Lanka,,[],True
+22375,Nilakshika,Silva,,Nilakshika Silva,Sri Lanka,,"[{'id': 77, 'name': 'Sri Lanka Women', 'isWomensTeam': False}]",True
 22376,Tharuka,Shehani,,Tharuka Shehani,Sri Lanka,,[],True
 22377,Amisha,Bahukhandi,,Amisha Bahukhandi,,,"[{'id': 1439, 'name': 'India A Women', 'isWomensTeam': True}]",True
 22378,,,,Player 80861,,,[],True
