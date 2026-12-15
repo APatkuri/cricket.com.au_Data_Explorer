@@ -8,6 +8,11 @@ on:
     branches:
       - master
 
+# Queue runs instead of overlapping, so two runs never commit data at the same time
+concurrency:
+  group: data-update
+  cancel-in-progress: false
+
 jobs:
   run-and-commit:
     runs-on: ubuntu-latest

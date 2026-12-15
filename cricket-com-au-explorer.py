@@ -8,13 +8,21 @@ import sys
 parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if parent_dir not in sys.path:
     sys.path.append(parent_dir)
-from cricket_com_au import main
+from cricket_com_au import main, latest_fixtures_file, FORMAT_MAP
 
 st.title("cricket.com.au PlayGround")
 
-from datetime import date
-match_list_df = pd.read_csv(f'./cricket.com.au_2009_{date.today().year}.csv')
-match_list_df = match_list_df[match_list_df['year']>2018]
+# Dismissals credited to the bowler (not run outs or obstructing the field)
+BOWLER_WICKET_TYPES = ['Caught', 'Bowled', 'Lbw', 'CaughtAndBowled', 'Stumped',
+                       'CaughtSub', 'StumpedSub', 'HitWicket']
+
+def format_folder(game_type):
+    """Folder (and FORMAT_MAP key) for a gameType, e.g. 'Youth One Day (non-official)' -> 'youth one day non-official'."""
+    return game_type.lower().replace('(', '').replace(')', '')
+
+# Newest yearly fixtures file, so the app still works before the first update of a new year
+match_list_df = pd.read_csv(latest_fixtures_file())
+match_list_df = match_list_df[match_list_df['year']>=2018]
 match_list_df = match_list_df[(match_list_df['isCompleted'] | match_list_df['isLive'] | (match_list_df['gameStatusId'] == 'Stumps') )]
 
 if 'format_type' not in st.session_state:
@@ -23,9 +31,13 @@ if 'format_type' not in st.session_state:
 if st.session_state.format_type:
     update_button = st.button('Update Data')
     if update_button:
-        with st.spinner("Updating data... Please wait."):
-            main(st.session_state.format_type.lower())
-        st.success("Update completed successfully!")
+        format_key = format_folder(st.session_state.format_type)
+        if format_key in FORMAT_MAP:
+            with st.spinner("Updating data... Please wait."):
+                main(format_key)
+            st.success("Update completed successfully!")
+        else:
+            st.warning("Updating this format isn't supported yet")
 
 format_type = st.selectbox(
     "Format",
@@ -108,7 +120,7 @@ def pitch_map(df):
         # **Optimized Counting Method (Faster than pivot_table)**
 
         # **Ensure Proper Ordering Without Multiple reindex() Calls**
-        if(df['lineTypeId'] == 'Null').any():
+        if(bowler_df['lineTypeId'] == 'Null').any():
             heatmap_data = bowler_df['lengthTypeId'].value_counts().reindex(length_order, fill_value=0).astype(int)
             heatmap_data = heatmap_data.to_frame()
         else:
@@ -264,7 +276,7 @@ if(format_type and comp_name and match_name):
     selected_match_id = int(match_name.split("(")[-1][:-1])
     match_info_df = match_list_df[match_list_df['id'] == selected_match_id]
     
-    file_name = "./processed_matches/" +  format_type.lower() + "/" + ("women/" if match_info_df['isWomensMatch'].iloc[0] else "men/") + str(selected_match_id) + ".csv"
+    file_name = "./processed_matches/" +  format_folder(format_type) + "/" + ("women/" if match_info_df['isWomensMatch'].iloc[0] else "men/") + str(selected_match_id) + ".csv"
     if os.path.exists(file_name):
         match_df = pd.read_csv(f'{file_name}', low_memory=False)
 
@@ -314,19 +326,27 @@ if(format_type and comp_name and match_name):
             # total_shots_df = match_df.groupby(["bowlerPlayerName", "bowlingTeamName"]).size().reset_index(name='TotalDeliveries')
             # false_shot_df['FalseShot%'] = (false_shot_df['FalseShots'] / false_shot_df['TotalDeliveries'])*100.0
             # false_shot_df = false_shot_df.sort_values(by="bowlingTeamName", ascending=False)
+            def legal_deliveries(df):
+                """Number of balls that count towards the over (no wides or no-balls)."""
+                return df[~(df['isWide'] | df['isNoBall'])].shape[0]
+
             def calculate_overs(df):
-                legal_deliveries = df[~(df['isWide'] | df['isNoBall'])].shape[0]  # Exclude wides & no-balls
-                full_overs = legal_deliveries // 6
-                remaining_balls = legal_deliveries % 6
-                return full_overs + (remaining_balls * 0.1)
+                """Overs in cricket notation for display, e.g. 22 legal balls -> 3.4."""
+                balls = legal_deliveries(df)
+                return balls // 6 + (balls % 6) * 0.1
+
+            def economy(runs, legal_balls):
+                """Runs per six legal balls. Overs like 3.4 can't be divided by directly."""
+                return np.where(legal_balls == 0, 0, runs * 6 / legal_balls.where(legal_balls != 0, 1))
 
             match_bowling_df['dismissalTypeId'] = match_bowling_df.get('dismissalTypeId', pd.NA)
             bowl_team_stats = match_bowling_df.groupby(["inningNumber", "BowlingType","bowlingTeamName"]).agg(
                 Overs = ('ballNumber', lambda x: calculate_overs(match_bowling_df.loc[x.index])),
+                LegalBalls = ('ballNumber', lambda x: legal_deliveries(match_bowling_df.loc[x.index])),
                 TotalDeliveries=('ballNumber', 'count'),  # Total balls bowled
                 RunsConceded=('runsConceded', 'sum'),  # Total Runs Given
                 # Wickets=('isWicket', lambda x: x.sum()) , # Count of non-null wickets
-                Wickets = ('dismissalTypeId', lambda x: x.notna().sum() - x[x =='RunOut'].count()),
+                Wickets = ('dismissalTypeId', lambda x: x.isin(BOWLER_WICKET_TYPES).sum()),
                 FalseShots=('battingConnectionId', lambda x: x.isin(false_shot_list).sum()),  # Count False Shots
             ).reset_index()
 
@@ -339,7 +359,8 @@ if(format_type and comp_name and match_name):
             bowl_team_stats['FalseShot%'] = (bowl_team_stats['FalseShots'] / bowl_team_stats['TotalDeliveries']) * 100
             bowl_team_stats['S/R'] = np.where(bowl_team_stats['Wickets'] == 0, np.inf, (bowl_team_stats['TotalDeliveries'] / bowl_team_stats['Wickets']))
             bowl_team_stats['Avg'] = np.where(bowl_team_stats['Wickets'] == 0, np.inf, (bowl_team_stats['RunsConceded'] / bowl_team_stats['Wickets']))
-            bowl_team_stats['Eco'] = np.where(bowl_team_stats['TotalDeliveries'] == 0, 0, ((bowl_team_stats['RunsConceded'] / bowl_team_stats['Overs'])))
+            bowl_team_stats['Eco'] = economy(bowl_team_stats['RunsConceded'], bowl_team_stats['LegalBalls'])
+            bowl_team_stats = bowl_team_stats.drop(columns=['LegalBalls'])
             # bowl_team_stats['FalseShot%'] = bowl_team_stats['FalseShot%'].round(2).astype(str)
             # bowl_team_stats['RunsConceded'] = bowl_team_stats['RunsConceded'].round(2).astype(str)
             bowl_team_stats = bowl_team_stats.sort_values(by="inningNumber", ascending=True)
@@ -375,10 +396,11 @@ if(format_type and comp_name and match_name):
 
             bowler_stats = match_bowling_df.groupby(["inningNumber", "bowlerPlayerName", "BowlingType", "bowlingTeamName"]).agg(
                 Overs = ('ballNumber', lambda x: calculate_overs(match_bowling_df.loc[x.index])),
+                LegalBalls = ('ballNumber', lambda x: legal_deliveries(match_bowling_df.loc[x.index])),
                 TotalDeliveries=('ballNumber', 'count'),  # Total balls bowled
                 RunsConceded=('runsConceded', 'sum'),  # Total Runs Given
                 # Wickets=('isWicket', lambda x: x.sum()),  # Count of non-null wickets
-                Wickets = ('dismissalTypeId', lambda x: x.notna().sum() - x[x =='RunOut'].count()),
+                Wickets = ('dismissalTypeId', lambda x: x.isin(BOWLER_WICKET_TYPES).sum()),
                 FalseShots=('battingConnectionId', lambda x: x.isin(false_shot_list).sum())  # Count False Shots
             ).reset_index()
 
@@ -391,7 +413,8 @@ if(format_type and comp_name and match_name):
             bowler_stats['FalseShot%'] = (bowler_stats['FalseShots'] / bowler_stats['TotalDeliveries']) * 100
             bowler_stats['S/R'] = np.where(bowler_stats['Wickets'] == 0, np.inf, (bowler_stats['TotalDeliveries'] / bowler_stats['Wickets']))
             bowler_stats['Avg'] = np.where(bowler_stats['Wickets'] == 0, np.inf, (bowler_stats['RunsConceded'] / bowler_stats['Wickets']))
-            bowler_stats['Eco'] = np.where(bowler_stats['TotalDeliveries'] == 0, 0, ((bowler_stats['RunsConceded'] / bowler_stats['Overs'])))
+            bowler_stats['Eco'] = economy(bowler_stats['RunsConceded'], bowler_stats['LegalBalls'])
+            bowler_stats = bowler_stats.drop(columns=['LegalBalls'])
             # bowler_stats['FalseShot%'] = bowler_stats['FalseShot%'].round(2).astype(str)
             # bowler_stats['RunsConceded'] = bowler_stats['RunsConceded'].round(2).astype(str)
             bowler_stats = bowler_stats.sort_values(by=["inningNumber", "bowlingTeamName", "BowlingType"], inplace=False, ascending=False)
@@ -432,6 +455,8 @@ if(format_type and comp_name and match_name):
                 # most_common_shot = df['battingShotTypeId'].mode()[0]
                 df = df[df['validDelivery'] == True]
                 runs_per_shot = df.groupby(['battingShotTypeId'])['runsScored'].sum()
+                if runs_per_shot.empty:  # e.g. only wides faced, or no shot data
+                    return None
                 max_shot = runs_per_shot.idxmax()
 
                 return max_shot
@@ -445,7 +470,7 @@ if(format_type and comp_name and match_name):
                 Runs=('runsScored', 'sum'),
                 TotalDeliveries=('validDelivery', 'sum'),  # Total balls faced
                 FalseShots = ('battingConnectionId', lambda x: x.isin(false_shot_list).sum()),
-                FF = ('battingFeetId', lambda x: (x[x == "FrontFoot"].count()/x.notna().count())*100),
+                FF = ('battingFeetId', lambda x: (x == "FrontFoot").sum() / x.notna().sum() * 100 if x.notna().any() else np.nan),
                 FFCtrl = ('ballNumber', lambda x: calculate_foot_ctrl(match_bowling_df_copy.loc[x.index], "FrontFoot")),
                 BFCtrl = ('ballNumber', lambda x: calculate_foot_ctrl(match_bowling_df_copy.loc[x.index], "BackFoot")),
                 SpinCtrl = ('ballNumber', lambda x: calculate_bowl_type_ctrl(match_bowling_df_copy.loc[x.index], "Spin")),
@@ -572,10 +597,11 @@ if(format_type and comp_name and match_name):
             bowler_stats = match_spell_bowling_df.groupby(["inningNumber", "bowlerPlayerName", "SpellNumber", "BowlingType", "bowlingTeamName"]).agg(
                 OverPhase = ('over_overNumber', lambda x: f"{str(x.min())} - {str(x.max())}"),
                 Overs = ('validDelivery', lambda x: calculate_spell_overs(x.sum())),
+                LegalBalls = ('validDelivery', 'sum'),
                 TotalDeliveries=('ballNumber', 'count'),  # Total balls bowled
                 RunsConceded=('runsConceded', 'sum'),  # Total Runs Given
                 # Wickets=('isWicket', lambda x: x.sum()),  # Count of non-null wickets
-                Wickets = ('dismissalTypeId', lambda x: x.notna().sum() - x[x =='RunOut'].count()),
+                Wickets = ('dismissalTypeId', lambda x: x.isin(BOWLER_WICKET_TYPES).sum()),
                 FalseShots=('battingConnectionId', lambda x: x.isin(false_shot_list).sum())  # Count False Shots
             ).reset_index()
 
@@ -589,7 +615,8 @@ if(format_type and comp_name and match_name):
             bowler_stats['FalseShot%'] = (bowler_stats['FalseShots'] / bowler_stats['TotalDeliveries']) * 100
             bowler_stats['S/R'] = np.where(bowler_stats['Wickets'] == 0, np.inf, (bowler_stats['TotalDeliveries'] / bowler_stats['Wickets']))
             bowler_stats['Avg'] = np.where(bowler_stats['Wickets'] == 0, np.inf, (bowler_stats['RunsConceded'] / bowler_stats['Wickets']))
-            bowler_stats['Eco'] = np.where(bowler_stats['TotalDeliveries'] == 0, 0, ((bowler_stats['RunsConceded'] / bowler_stats['Overs'])))
+            bowler_stats['Eco'] = economy(bowler_stats['RunsConceded'], bowler_stats['LegalBalls'])
+            bowler_stats = bowler_stats.drop(columns=['LegalBalls'])
             # bowler_stats['FalseShot%'] = bowler_stats['FalseShot%'].round(2).astype(str)
             # bowler_stats['RunsConceded'] = bowler_stats['RunsConceded'].round(2).astype(str)
             bowler_stats = bowler_stats.sort_values(by=["inningNumber", "bowlingTeamName", "BowlingType"], inplace=False, ascending=False)
