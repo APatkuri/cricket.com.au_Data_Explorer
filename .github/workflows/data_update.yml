@@ -31,6 +31,7 @@ jobs:
         pip install -r requirements.txt
 
     - name: Run script
+      id: scrape
       run: |
         python cricket_com_au.py
 
@@ -40,6 +41,7 @@ jobs:
         git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
         
         git add processed_matches/ players.csv cricket.com.au_2009_$(date +%Y).csv
+        if [ -f player_names_extra.csv ]; then git add player_names_extra.csv; fi
         
         if git diff --cached --quiet; then
           echo "No changes to commit"
@@ -52,3 +54,11 @@ jobs:
       env:
         # Required so Actions can push to the repo
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    # Runs after the commit, so the rest of the data is saved; failing the run makes
+    # GitHub send a notification, and the job summary lists the matches
+    - name: Fail if matches newly failed the data check
+      if: steps.scrape.outputs.new_invalid_matches != '' && steps.scrape.outputs.new_invalid_matches != '0'
+      run: |
+        echo "::error::${{ steps.scrape.outputs.new_invalid_matches }} matches failed the data check and were not saved. See the job summary."
+        exit 1

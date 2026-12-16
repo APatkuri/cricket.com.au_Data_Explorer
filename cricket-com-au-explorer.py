@@ -8,7 +8,8 @@ import sys
 parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if parent_dir not in sys.path:
     sys.path.append(parent_dir)
-from cricket_com_au import main, latest_fixtures_file, FORMAT_MAP
+from cricket_com_au import (main, latest_fixtures_file, FORMAT_MAP, load_extra_player_names,
+                            fill_missing_player_names)
 
 st.title("cricket.com.au PlayGround")
 
@@ -279,6 +280,10 @@ if(format_type and comp_name and match_name):
     file_name = "./processed_matches/" +  format_folder(format_type) + "/" + ("women/" if match_info_df['isWomensMatch'].iloc[0] else "men/") + str(selected_match_id) + ".csv"
     if os.path.exists(file_name):
         match_df = pd.read_csv(f'{file_name}', low_memory=False)
+        # Older files have blank names for players missing from the players list. Fill them
+        # from the names recovered from commentary, else "Player <id>", so their balls
+        # aren't dropped from the per-player tables.
+        match_df = fill_missing_player_names(match_df, load_extra_player_names(), placeholder=True)
 
         selected_bowl_teams = st.multiselect(
             'Bowling Team',
